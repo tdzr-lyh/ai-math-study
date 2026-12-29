@@ -874,8 +874,8 @@ try{
   if(raw)state=JSON.parse(raw)
 }catch(e){backed=false}
 function save(){
-  if(hosted){queueChanges();return}
-  try{localStorage.setItem(key,JSON.stringify(state))}
+  if(hosted&&!guest){queueChanges();return}
+  try{localStorage.setItem(guest?guestKey:key,JSON.stringify(state))}
   catch(e){backed=false;notify('浏览器未允许存储，进度仅保留到关闭网页前')}
 }
 let active,items,questions,wrong,route,sub,tab=0,quiz=null,timer
@@ -1146,7 +1146,7 @@ function sample(page){
 }
 modal.addEventListener('close',playback)
 function render(reset=true,fromSync=false){
-  if(hosted&&!owner)return
+  if(hosted&&!owner&&!guest)return
   const previous=$('main .meter i')?.style.transform
   const lastSection=sub
   const pointOpen=$('.points')?.open
@@ -1208,6 +1208,7 @@ document.addEventListener('click',e=>{
     case 'search':case 'source':case 'scope':case 'sync':popup(act);break
     case 'export':exportProgress();break
     case 'import':$('#progress-file').click();break
+    case 'merge-guest':mergeGuest();break
     case 'sync-now':setStatus('同步中');syncNow();break
     case 'close':modal.close();break
     case 'apply':
@@ -1272,6 +1273,9 @@ document.addEventListener('change',e=>{
 window.addEventListener('hashchange',sceneChange)
 
 const onlineUrl='https://math-study-2632368.tdzr522lyh.chatgpt.site/'
+const guestKey=key+'.guest'
+const loginUrl='/signin-with-chatgpt?return_to='+encodeURIComponent('/study.html?merge=1')
+let guest=false,importingGuest
 const sectionIDs=Object.keys(byId)
 const completionIDs=[...sectionIDs,'quick:5','quick:6']
 const answerIDs=new Set(allQs.map(q=>q.id))
@@ -1319,18 +1323,51 @@ function syncControl(){
 function syncCounts(){
   return `已复习 ${completed(items)} 个考点　·　已答 ${questions.filter(q=>q.id in state.answers).length} 道题`
 }
+function guestRecord(){
+  try{
+    const raw=localStorage.getItem(guestKey)
+    if(!raw)return null
+    const record=JSON.parse(raw)
+    validateProgress(record)
+    return record
+  }catch{
+    backed=false
+    return null
+  }
+}
+function enterGuest(){
+  guest=true
+  cloudStatus='登录同步'
+  const record=guestRecord()
+  if(record)state=record
+  render()
+}
+function mergeGuest(){
+  const record=guestRecord()
+  if(!owner||!record)return
+  importingGuest=JSON.stringify(record)
+  mergeProgress(flatten(record))
+}
 function syncDialog(){
+  const title=`<div class="meta"><h2 id="dialogTitle">设备同步</h2>${btn('close',I('X',20),'icon','关闭')}</div>`
   const summary=`<p class="sync-counts">${syncCounts()}</p>`
+  if(guest)return `${title}${summary}
+    <p>${backed?'游客进度只保存在当前浏览器。登录后可选择将本机进度合并到账号。':'浏览器未允许本地存储，请先登录再学习。'}</p>
+    <p>手机、平板和电脑使用同一 ChatGPT 账号登录，即可同步掌握进度、答题结果和错题。</p>
+    <a class="primary wide" href="${loginUrl}" target="_top">${I('Cloud',18)}使用 ChatGPT 登录</a>`
+  const record=hosted?guestRecord():null
+  const offer=record?`<p>本机有游客进度，已答 ${Object.keys(record.answers).length} 道题。确认是你的记录后再合并。云端已有记录会保留。</p>
+    ${btn('merge-guest',I('Upload',17)+'合并本机游客进度','secondary wide')}`:''
   const buttons=hosted?`<div class="sync-row"><strong data-sync-status>${cloudStatus}</strong>${btn('sync-now',I('RefreshCw',16)+'立即同步','textbtn')}</div>
-    <p id="lastContact">${statusText()}</p><a href="/" target="_top" id="reconnect" style="display:${cloudStatus==='登录已过期'?'inline-flex':'none'}">重新登录</a>`:''
+    <p id="lastContact">${statusText()}</p><a href="${loginUrl}" target="_top" id="reconnect" style="display:${cloudStatus==='登录已过期'?'inline-flex':'none'}">重新登录</a>`:''
   const migration=hosted?`<p>旧版记录可从原电脑导入。先用原浏览器打开更新后的离线版，点击「手机同步」导出文件，再在这里选择文件。云端已有的记录会保留。</p>
     <input type="file" id="progress-file" accept=".json,application/json" hidden>
-    ${btn('import',I('Upload',17)+'导入旧版进度','secondary wide')}<div id="fileMessage" role="alert"></div>`:
+    ${btn('import',I('Upload',17)+'导入旧版进度','secondary wide')}<div id="fileMessage" role="alert"></div>
+    <a class="textbtn wide" href="/signout-with-chatgpt?return_to=%2F" target="_top">退出登录</a>`:
     `<p>继续使用这份离线文件时，记录只保存在本机。先导出进度，再用电脑打开同步版，点「已同步」导入文件，以后在所有设备使用同步版。</p>
     ${btn('export',I('Download',18)+'导出本机进度','secondary wide')}
     <a class="primary wide" href="${onlineUrl}" target="_blank" rel="noopener">打开同步版</a>`
-  return `<div class="meta"><h2 id="dialogTitle">设备同步</h2>${btn('close',I('X',20),'icon','关闭')}</div>
-    ${buttons}${summary}
+  return `${title}${buttons}${summary}${offer}
     <div class="qr-panel"><img src="${syncQR}" width="122" height="122" alt="数学自习室同步版二维码">
       <div><strong>手机或平板扫码</strong><p>用同一 ChatGPT 账号登录，复习进度、答题结果和错题会自动同步。</p></div></div>
     ${migration}`
@@ -1345,11 +1382,15 @@ function exportProgress(){
 }
 function parseBackup(text){
   const backup=JSON.parse(text),s=backup?.progress
-  if(backup?.book!==key||!Array.isArray(s?.done)||!s.done.every(id=>completionIDs.includes(id))||
+  if(backup?.book!==key)throw Error('Invalid book')
+  validateProgress(s)
+  return flatten(s)
+}
+function validateProgress(s){
+  if(!Array.isArray(s?.done)||!s.done.every(id=>completionIDs.includes(id))||
     !Array.isArray(s.scope)||!s.scope.every(n=>n===5||n===6)||
     (s.last!==null&&!sectionIDs.includes(s.last))||!s.answers||typeof s.answers!=='object'||Array.isArray(s.answers)||
     !Object.entries(s.answers).every(([id,v])=>answerIDs.has(id)&&typeof v==='boolean'))throw Error('Invalid progress file')
-  return flatten(s)
 }
 async function importProgress(file){
   const message=$('#fileMessage')
@@ -1361,6 +1402,9 @@ async function importProgress(file){
     message.textContent='文件无效，请选择离线版导出的学习进度 JSON 文件。'
     return
   }
+  await mergeProgress(backup)
+}
+async function mergeProgress(backup){
   for(const [id,value] of Object.entries(backup)){
     if(versions.has(id)||pending.has(id)||id==='last'&&value===null||id.startsWith('done/')&&!value)continue
     // Old backups lack timestamps. They only fill fields never edited online.
@@ -1435,7 +1479,7 @@ function updateView(){
   render(!route,true)
 }
 async function syncNow(){
-  if(!hosted||sending)return
+  if(!hosted||guest||sending)return
   sending=true
   const sent=[...pending.values()]
   const first=!owner
@@ -1447,10 +1491,12 @@ async function syncNow(){
     const opts={cache:'no-store',signal:abort.signal,redirect:'manual'}
     if(sent.length)Object.assign(opts,{method:'POST',headers:{'Content-Type':'application/json','X-Study-Client':'1'},body:JSON.stringify({owner,updates:sent}),keepalive:true})
     const response=await fetch('/api/progress',opts)
+    if(first&&response.status===401){enterGuest();return}
     if(response.type==='opaqueredirect'||[401,403].includes(response.status))throw Error('auth')
     if(!response.ok)throw Error('network')
     const data=await response.json()
-    if(!data.owner||owner&&owner!==data.owner)throw Error('auth')
+    if(!data.owner)throw Error('auth')
+    if(owner&&owner!==data.owner){location.reload();return}
     owner=data.owner
     offset=data.now-Date.now()
     if(first)loadQueue()
@@ -1459,6 +1505,7 @@ async function syncNow(){
     setStatus(pending.size?'同步中':'已同步')
     ok=true
   }catch(error){
+    if(!first&&error.message==='auth'){location.reload();return}
     setStatus(error.message==='auth'?'登录已过期':'等待重试')
   }finally{
     clearTimeout(timeout)
@@ -1469,6 +1516,17 @@ async function syncNow(){
     return
   }
   updateView()
+  if(ok&&first&&new URLSearchParams(location.search).has('merge')){
+    history.replaceState(null,'',location.pathname+location.hash)
+    if(guestRecord())popup('sync')
+  }
+  if(ok&&importingGuest&&!pending.size){
+    try{
+      if(localStorage.getItem(guestKey)===importingGuest)localStorage.removeItem(guestKey)
+    }catch{backed=false}
+    importingGuest=null
+    notify('已合并游客进度')
+  }
   if(ok&&pending.size)syncNow()
 }
 function startSync(){

@@ -20,8 +20,8 @@ try{
   if(raw)state=JSON.parse(raw)
 }catch(e){backed=false}
 function save(){
-  if(hosted){queueChanges();return}
-  try{localStorage.setItem(key,JSON.stringify(state))}
+  if(hosted&&!guest){queueChanges();return}
+  try{localStorage.setItem(guest?guestKey:key,JSON.stringify(state))}
   catch(e){backed=false;notify('浏览器未允许存储，进度仅保留到关闭网页前')}
 }
 let active,items,questions,wrong,route,sub,tab=0,quiz=null,timer
@@ -292,7 +292,7 @@ function sample(page){
 }
 modal.addEventListener('close',playback)
 function render(reset=true,fromSync=false){
-  if(hosted&&!owner)return
+  if(hosted&&!owner&&!guest)return
   const previous=$('main .meter i')?.style.transform
   const lastSection=sub
   const pointOpen=$('.points')?.open
@@ -354,6 +354,7 @@ document.addEventListener('click',e=>{
     case 'search':case 'source':case 'scope':case 'sync':popup(act);break
     case 'export':exportProgress();break
     case 'import':$('#progress-file').click();break
+    case 'merge-guest':mergeGuest();break
     case 'sync-now':setStatus('同步中');syncNow();break
     case 'close':modal.close();break
     case 'apply':
