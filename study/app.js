@@ -19,8 +19,8 @@ try{
   const raw=hosted?null:localStorage.getItem(key)
   if(raw)state=JSON.parse(raw)
 }catch(e){backed=false}
-function save(){
-  if(hosted&&!guest){queueChanges();return}
+function save(answerId){
+  if(hosted&&!guest){queueChanges(answerId);return}
   try{localStorage.setItem(guest?guestKey:key,JSON.stringify(state))}
   catch(e){backed=false;notify('浏览器未允许存储，进度仅保留到关闭网页前')}
 }
@@ -212,7 +212,7 @@ function answer(value){
   quiz.replies.push({right,value})
   state.answers[q.id]=right
   const previous=$('.quiz .meter i').style.transform
-  save();refresh();head();main.innerHTML=exercise()
+  save(q.id);refresh();head();main.innerHTML=exercise()
   progressFrom(previous)
   feedback(right)
   const panel=$('.result')
@@ -261,6 +261,7 @@ function results(query){
 function popup(kind){
   if(kind==='sync'){
     modal.innerHTML=syncDialog()
+    if(owner)$('#accountSuffix').textContent=owner.slice(-8)
     modal.showModal()
     playback()
     return

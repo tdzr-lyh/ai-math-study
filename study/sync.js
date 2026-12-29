@@ -7,7 +7,7 @@ const completionIDs=[...sectionIDs,'quick:5','quick:6']
 const answerIDs=new Set(allQs.map(q=>q.id))
 const pending=new Map()
 const versions=new Map()
-let owner,offset=0,sending=false,redraw=false,lastContact,cloudStatus='正在连接',previous
+let owner,offset=0,inFlight=null,redraw=false,lastContact,cloudStatus='正在连接',previous
 
 function flatten(s){
   const out={last:s.last}
@@ -37,6 +37,7 @@ function setStatus(label){
   if(reconnect)reconnect.style.display=label==='登录已过期'?'inline-flex':'none'
 }
 function statusText(){
+  if(cloudStatus==='同步中'&&pending.size)return '正在上传 '+pending.size+' 条记录，请等到显示「已同步」再切换设备。'
   if(cloudStatus==='登录已过期')return '请重新登录原账号，保留本机尚未上传的记录。'
   if(cloudStatus==='等待重试')return '连接中断。网络恢复后，页面会自动重试。'
   if(!backed)return '浏览器禁用了本地存储，请在同步完成后再关闭页面。'
@@ -85,6 +86,7 @@ function syncDialog(){
   const offer=record?`<p>本机有游客进度，已答 ${Object.keys(record.answers).length} 道题。确认是你的记录后再合并。云端已有记录会保留。</p>
     ${btn('merge-guest',I('Upload',17)+'合并本机游客进度','secondary wide')}`:''
   const buttons=hosted?`<div class="sync-row"><strong data-sync-status>${cloudStatus}</strong>${btn('sync-now',I('RefreshCw',16)+'立即同步','textbtn')}</div>
+    <p>账号标识尾号 <strong id="accountSuffix"></strong>，请核对手机和平板是否一致。</p>
     <p id="lastContact">${statusText()}</p><a href="${loginUrl}" target="_top" id="reconnect" style="display:${cloudStatus==='登录已过期'?'inline-flex':'none'}">重新登录</a>`:''
   const migration=hosted?`<p>旧版记录可从原电脑导入。先用原浏览器打开更新后的离线版，点击「手机同步」导出文件，再在这里选择文件。云端已有的记录会保留。</p>
     <input type="file" id="progress-file" accept=".json,application/json" hidden>
@@ -156,15 +158,18 @@ function loadQueue(){
     }
   }catch{backed=false}
 }
-function queueChanges(){
+function queueChanges(answerId){
   const next=flatten(state)
   for(const [id,value] of Object.entries(next)){
-    if(previous[id]===value)continue
+    if(previous[id]===value&&id!=='answer/'+answerId)continue
     const seen=Math.max(versions.get(id)||0,pending.get(id)?.[2]||0)
     enqueue(id,value,Math.max(Date.now()+offset,seen+1))
   }
   previous=next
-  if(pending.size)syncNow()
+  if(pending.size){
+    setStatus('同步中')
+    syncNow()
+  }
 }
 function mergeSnapshot(data,sent){
   const rows=new Map()
@@ -204,10 +209,23 @@ function updateView(){
   if(route==='quiz'&&quiz){refresh();head();return}
   render(!route,true)
 }
+function writeOptions(updates){
+  return {method:'POST',headers:{'Content-Type':'application/json','X-Study-Client':'1'},body:JSON.stringify({owner,updates}),keepalive:true,redirect:'manual'}
+}
+function flushBeforeSleep(){
+  if(!pending.size)return
+  if(!inFlight){syncNow();return}
+  // The browser may freeze the current request's callback. Replay only unsent
+  // changes and retain the local queue until a normal sync confirms them.
+  const unsent=[...pending.values()].filter(row=>!inFlight.includes(row))
+  if(unsent.length)fetch('/api/progress',writeOptions(unsent)).catch(()=>{
+    if(pending.size)setStatus('等待重试')
+  })
+}
 async function syncNow(){
-  if(!hosted||guest||sending)return
-  sending=true
+  if(!hosted||guest||inFlight)return
   const sent=[...pending.values()]
+  inFlight=sent
   const first=!owner
   if(sent.length||first||cloudStatus!=='已同步')setStatus('同步中')
   const abort=new AbortController()
@@ -215,7 +233,7 @@ async function syncNow(){
   let ok=false
   try{
     const opts={cache:'no-store',signal:abort.signal,redirect:'manual'}
-    if(sent.length)Object.assign(opts,{method:'POST',headers:{'Content-Type':'application/json','X-Study-Client':'1'},body:JSON.stringify({owner,updates:sent}),keepalive:true})
+    if(sent.length)Object.assign(opts,writeOptions(sent))
     const response=await fetch('/api/progress',opts)
     if(first&&response.status===401){enterGuest();return}
     if(response.type==='opaqueredirect'||[401,403].includes(response.status))throw Error('auth')
@@ -235,7 +253,7 @@ async function syncNow(){
     setStatus(error.message==='auth'?'登录已过期':'等待重试')
   }finally{
     clearTimeout(timeout)
-    sending=false
+    inFlight=null
   }
   if(!ok&&first){
     main.innerHTML=`<section class="paper empty"><h2>${cloudStatus}</h2><p>${statusText()}</p><div class="actions"><a href="/" class="primary">重新连接</a></div></section>`
@@ -260,10 +278,12 @@ function startSync(){
   main.className='shell'
   main.innerHTML='<section class="paper empty"><h2>正在同步学习进度</h2></section>'
   modal.addEventListener('close',updateView)
+  window.addEventListener('offline',()=>{if(owner)setStatus('等待重试')})
   window.addEventListener('online',syncNow)
   window.addEventListener('pageshow',syncNow)
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow()})
-  setInterval(()=>{if(!document.hidden)syncNow()},8000)
+  window.addEventListener('pagehide',flushBeforeSleep)
+  document.addEventListener('visibilitychange',()=>document.hidden?flushBeforeSleep():syncNow())
+  setInterval(()=>{if(!document.hidden)syncNow()},5000)
   syncNow()
 }
 startSync()
