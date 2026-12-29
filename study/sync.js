@@ -1,0 +1,212 @@
+const onlineUrl='https://math-study-2632368.tdzr522lyh.chatgpt.site/'
+const sectionIDs=Object.keys(byId)
+const completionIDs=[...sectionIDs,'quick:5','quick:6']
+const answerIDs=new Set(allQs.map(q=>q.id))
+const pending=new Map()
+const versions=new Map()
+let owner,offset=0,sending=false,redraw=false,lastContact,cloudStatus='正在连接',previous
+
+function flatten(s){
+  const out={last:s.last}
+  for(const n of [5,6])out['scope/'+n]=s.scope.includes(n)
+  for(const id of completionIDs)out['done/'+id]=s.done.includes(id)
+  for(const [id,value] of Object.entries(s.answers))out['answer/'+id]=value
+  return out
+}
+function restoreRows(rows){
+  const done=[],answers={},scope=new Set([5,6])
+  let last=null
+  for(const [id,value] of rows){
+    const [kind,k]=id.split('/')
+    if(kind==='done'&&value)done.push(k)
+    if(kind==='answer')answers[k]=value
+    if(kind==='scope'&&!value)scope.delete(Number(k))
+    if(kind==='last')last=value
+  }
+  return {done:done.sort(),answers,scope:[...scope],last}
+}
+function setStatus(label){
+  cloudStatus=label
+  for(const el of document.querySelectorAll('[data-sync-status]'))el.textContent=label
+  const stamp=$('#lastContact')
+  if(stamp)stamp.textContent=statusText()
+  const reconnect=$('#reconnect')
+  if(reconnect)reconnect.style.display=label==='登录已过期'?'inline-flex':'none'
+}
+function statusText(){
+  if(cloudStatus==='登录已过期')return '请重新登录原账号，保留本机尚未上传的记录。'
+  if(cloudStatus==='等待重试')return '连接中断。网络恢复后，页面会自动重试。'
+  if(!backed)return '浏览器禁用了本地存储，请在同步完成后再关闭页面。'
+  return lastContact?'最近同步于 '+lastContact.toLocaleTimeString('zh-CN',{hour12:false}):'正在连接个人学习记录。'
+}
+function syncControl(){
+  const text=hosted?cloudStatus:'手机同步'
+  return btn('sync',I(hosted?'Cloud':'Smartphone',18)+'<span data-sync-status>'+text+'</span>','cloud-button','设备同步')
+}
+function syncCounts(){
+  return `已复习 ${completed(items)} 个考点　·　已答 ${questions.filter(q=>q.id in state.answers).length} 道题`
+}
+function syncDialog(){
+  const summary=`<p class="sync-counts">${syncCounts()}</p>`
+  const buttons=hosted?`<div class="sync-row"><strong data-sync-status>${cloudStatus}</strong>${btn('sync-now',I('RefreshCw',16)+'立即同步','textbtn')}</div>
+    <p id="lastContact">${statusText()}</p><a href="/" target="_top" id="reconnect" style="display:${cloudStatus==='登录已过期'?'inline-flex':'none'}">重新登录</a>`:''
+  const migration=hosted?`<p>旧版记录可从原电脑导入。先用原浏览器打开更新后的离线版，点击「手机同步」导出文件，再在这里选择文件。云端已有的记录会保留。</p>
+    <input type="file" id="progress-file" accept=".json,application/json" hidden>
+    ${btn('import',I('Upload',17)+'导入旧版进度','secondary wide')}<div id="fileMessage" role="alert"></div>`:
+    `<p>继续使用这份离线文件时，记录只保存在本机。先导出进度，再用电脑打开同步版，点「已同步」导入文件，以后在所有设备使用同步版。</p>
+    ${btn('export',I('Download',18)+'导出本机进度','secondary wide')}
+    <a class="primary wide" href="${onlineUrl}" target="_blank" rel="noopener">打开同步版</a>`
+  return `<div class="meta"><h2 id="dialogTitle">设备同步</h2>${btn('close',I('X',20),'icon','关闭')}</div>
+    ${buttons}${summary}
+    <div class="qr-panel"><img src="${syncQR}" width="122" height="122" alt="数学自习室同步版二维码">
+      <div><strong>手机或平板扫码</strong><p>用同一 ChatGPT 账号登录，复习进度、答题结果和错题会自动同步。</p></div></div>
+    ${migration}`
+}
+function exportProgress(){
+  const blob=new Blob([JSON.stringify({book:key,progress:state})],{type:'application/json'})
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(blob)
+  a.download='人工智能数学基础-学习进度.json'
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+function parseBackup(text){
+  const backup=JSON.parse(text),s=backup?.progress
+  if(backup?.book!==key||!Array.isArray(s?.done)||!s.done.every(id=>completionIDs.includes(id))||
+    !Array.isArray(s.scope)||!s.scope.every(n=>n===5||n===6)||
+    (s.last!==null&&!sectionIDs.includes(s.last))||!s.answers||typeof s.answers!=='object'||Array.isArray(s.answers)||
+    !Object.entries(s.answers).every(([id,v])=>answerIDs.has(id)&&typeof v==='boolean'))throw Error('Invalid progress file')
+  return flatten(s)
+}
+async function importProgress(file){
+  const message=$('#fileMessage')
+  let backup
+  try{
+    if(file.size>32000)throw Error('Size')
+    backup=parseBackup(await file.text())
+  }catch{
+    message.textContent='文件无效，请选择离线版导出的学习进度 JSON 文件。'
+    return
+  }
+  for(const [id,value] of Object.entries(backup)){
+    if(versions.has(id)||pending.has(id)||id==='last'&&value===null||id.startsWith('done/')&&!value)continue
+    // Old backups lack timestamps. They only fill fields never edited online.
+    enqueue(id,value,1)
+  }
+  modal.close()
+  notify('已读取备份，正在合并进度')
+  await syncNow()
+}
+
+const queueKey=id=>key+'.pending.'+owner+'.'+id
+function enqueue(id,value,stamp){
+  const row=[id,value,stamp]
+  pending.set(id,row)
+  try{localStorage.setItem(queueKey(id),JSON.stringify(row))}catch{backed=false}
+}
+function loadQueue(){
+  const fields=[...Object.keys(flatten(state)),...[...answerIDs].map(id=>'answer/'+id)]
+  try{
+    for(const field of fields){
+      const raw=localStorage.getItem(queueKey(field))
+      if(raw)pending.set(field,JSON.parse(raw))
+    }
+  }catch{backed=false}
+}
+function queueChanges(){
+  const next=flatten(state)
+  for(const [id,value] of Object.entries(next)){
+    if(previous[id]===value)continue
+    const seen=Math.max(versions.get(id)||0,pending.get(id)?.[2]||0)
+    enqueue(id,value,Math.max(Date.now()+offset,seen+1))
+  }
+  previous=next
+  if(pending.size)syncNow()
+}
+function mergeSnapshot(data,sent){
+  const rows=new Map()
+  for(const row of data.rows){
+    const [id,,stamp]=row
+    rows.set(id,row)
+    versions.set(id,stamp)
+  }
+  for(const row of sent){
+    const id=row[0]
+    if(pending.get(id)!==row)continue
+    pending.delete(id)
+    try{
+      if(localStorage.getItem(queueKey(id))===JSON.stringify(row))localStorage.removeItem(queueKey(id))
+    }catch{backed=false}
+  }
+  for(const [id,row] of pending){
+    if(!rows.has(id)||row[2]>rows.get(id)[2])rows.set(id,row)
+  }
+  const merged=restoreRows(rows.values()),next=flatten(merged)
+  const changed=!previous||Object.keys(next).some(id=>previous[id]!==next[id])
+  state=merged
+  previous=next
+  return changed
+}
+function updateView(){
+  if(!redraw)return
+  if(modal.open){
+    const counts=$('.sync-counts')
+    if(counts){
+      refresh()
+      counts.textContent=syncCounts()
+    }
+    return
+  }
+  redraw=false
+  if(route==='quiz'&&quiz){refresh();head();return}
+  render(!route,true)
+}
+async function syncNow(){
+  if(!hosted||sending)return
+  sending=true
+  const sent=[...pending.values()]
+  const first=!owner
+  if(sent.length||first||cloudStatus!=='已同步')setStatus('同步中')
+  const abort=new AbortController()
+  const timeout=setTimeout(()=>abort.abort(),12000)
+  let ok=false
+  try{
+    const opts={cache:'no-store',signal:abort.signal,redirect:'manual'}
+    if(sent.length)Object.assign(opts,{method:'POST',headers:{'Content-Type':'application/json','X-Study-Client':'1'},body:JSON.stringify({owner,updates:sent}),keepalive:true})
+    const response=await fetch('/api/progress',opts)
+    if(response.type==='opaqueredirect'||[401,403].includes(response.status))throw Error('auth')
+    if(!response.ok)throw Error('network')
+    const data=await response.json()
+    if(!data.owner||owner&&owner!==data.owner)throw Error('auth')
+    owner=data.owner
+    offset=data.now-Date.now()
+    if(first)loadQueue()
+    if(mergeSnapshot(data,sent))redraw=true
+    lastContact=new Date()
+    setStatus(pending.size?'同步中':'已同步')
+    ok=true
+  }catch(error){
+    setStatus(error.message==='auth'?'登录已过期':'等待重试')
+  }finally{
+    clearTimeout(timeout)
+    sending=false
+  }
+  if(!ok&&first){
+    main.innerHTML=`<section class="paper empty"><h2>${cloudStatus}</h2><p>${statusText()}</p><div class="actions"><a href="/" class="primary">重新连接</a></div></section>`
+    return
+  }
+  updateView()
+  if(ok&&pending.size)syncNow()
+}
+function startSync(){
+  if(!hosted){render();return}
+  main.className='shell'
+  main.innerHTML='<section class="paper empty"><h2>正在同步学习进度</h2></section>'
+  modal.addEventListener('close',updateView)
+  window.addEventListener('online',syncNow)
+  window.addEventListener('pageshow',syncNow)
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow()})
+  setInterval(()=>{if(!document.hidden)syncNow()},8000)
+  syncNow()
+}
+startSync()

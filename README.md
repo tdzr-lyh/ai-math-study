@@ -1,0 +1,35 @@
+# 数学自习室 · 人工智能数学基础
+
+[打开在线同步版](https://math-study-2632368.tdzr522lyh.chatgpt.site/) · [下载离线版](study/index.html) · [手机扫码](study/同步版二维码.png)
+
+复习内容按教材目录整理，共 13 章、43 节、75 个细目和 86 道原创题，跳过编程操作。第 5、6 章各有速览。第 7 章部分内容对照了出版社样章，其余章节未核对教材全文。
+
+## 使用
+
+- 手机、平板和电脑通过同一 ChatGPT 账号访问在线版。掌握进度、最近学习的小节、答题结果、错题及复习范围保存在私有网站的数据库中。
+- 离线版请下载 `study/index.html` 后用浏览器打开。进度仅保存在当前浏览器中。需要迁移时，在离线版点击「手机同步」导出文件，再在在线版点击「已同步」导入。
+- 该仓库保存源代码和构建结果。推送提交不会自动更新线上网站。同步接口依赖服务端身份验证与 D1 数据库，单独托管静态页面无法提供该接口。
+
+## 编辑和构建
+
+使用 Node.js 22.13 或更高版本。可编辑的知识点、公式、例题与练习在 `study/` 的四个文本文件里。以下命令从仓库根目录执行。
+
+```sh
+npm --prefix study ci
+npm --prefix study run build
+```
+
+构建会检查章节编号、题目结构和公式，并生成离线版 `study/index.html`、在线版 `public/study.html` 和服务端章节清单 `db/sections.json`。样章文件位于 `public/sample.pdf`。
+
+## 本地预览同步版
+
+首次运行时安装依赖，构建服务并初始化本地测试数据库。
+
+```sh
+npm ci
+npm run build
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_careless_tyger_tiger.sql
+npm run dev -- --host 127.0.0.1
+```
+
+后续启动只需最后一条命令。使用终端显示的本机地址预览。服务端进度接口位于 `app/api/progress/route.ts`，表结构位于 `db/schema.ts`。本地预览使用测试身份和本地数据库，与正式账号的进度互相独立。
