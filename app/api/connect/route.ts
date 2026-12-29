@@ -3,7 +3,7 @@ import { chatGPTSignInPath, getChatGPTUser } from '../../chatgpt-auth'
 import { digest, pages } from '../../device'
 
 export const dynamic='force-dynamic'
-const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'}
+const headers={'Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Frame-Options':'DENY'}
 function redirect(location:string){
   return new Response(null,{status:303,headers:{...headers,Location:location}})
 }
@@ -14,7 +14,11 @@ async function connect(request:Request){
   const user=await getChatGPTUser()
   if(!user)return redirect(chatGPTSignInPath(url.pathname+url.search))
   if(request.method==='POST'){
-    if(request.headers.get('origin')!==url.origin||request.headers.get('sec-fetch-site')==='cross-site')return new Response(null,{status:403})
+    const site=request.headers.get('sec-fetch-site')
+    const origin=request.headers.get('origin')
+    if(site ? site!=='same-origin' : origin!==url.origin){
+      return new Response('无法验证授权来源，请从 GitHub 复习网站重新连接。',{status:403,headers})
+    }
     const db=env.DB
     if(!db)throw new Error('Missing D1 binding')
     const device=crypto.randomUUID()
