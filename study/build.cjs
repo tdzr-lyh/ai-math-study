@@ -56,7 +56,8 @@ const license=['katex','lucide'].map(lib=>read(vendor+'/'+lib+'/LICENSE')).join(
 const js=['graphs.js','motion.js','app.js','sync.js'].map(read).join('\n')
 new Function(js)
 const syncQR='data:image/png;base64,'+fs.readFileSync('同步版二维码.png').toString('base64')
-const page=hosted=>`<!doctype html>
+const pagesQR='data:image/png;base64,'+fs.readFileSync('GitHub二维码.png').toString('base64')
+const page=(hosted,github=false)=>`<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>人工智能数学基础 · 数学自习室</title>
@@ -71,7 +72,8 @@ const page=hosted=>`<!doctype html>
 <!-- ${license} -->
 <script>${read(kd+'katex.min.js')}</script>
 <script>${motion}</script>
-<script>const hosted=${hosted},syncQR=${JSON.stringify(syncQR)};
+<script>const hosted=${hosted},github=${github},syncQR=${JSON.stringify(github?pagesQR:syncQR)};
+${github?read('pages.js'):''}
 const course=${JSON.stringify(data)},icons=${JSON.stringify(svg)};
 ${js}
 </script></body></html>`
@@ -79,6 +81,10 @@ const file=page(false)
 fs.writeFileSync('index.html',file)
 if(process.argv.includes('--sync')){
   const dir='..'
+  fs.mkdirSync('../docs',{recursive:true})
+  fs.writeFileSync('../docs/.nojekyll','')
+  fs.writeFileSync('../docs/index.html',page(true,true))
+  fs.copyFileSync('../public/sample.pdf','../docs/sample.pdf')
   fs.writeFileSync(dir+'/public/study.html',page(true))
   fs.writeFileSync(dir+'/db/sections.json',JSON.stringify([...sections.keys()]))
 }

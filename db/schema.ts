@@ -6,3 +6,9 @@ export const progress = sqliteTable("progress", {
   value: text("value").notNull(),
   changed: integer("changed").notNull()
 }, t => [primaryKey({ columns: [t.owner, t.field] })])
+
+export const studyDevices = sqliteTable("study_devices", {
+  id: text("id").primaryKey(),
+  owner: text("owner").notNull(),
+  expires: integer("expires").notNull()
+})

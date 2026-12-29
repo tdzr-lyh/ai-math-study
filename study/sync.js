@@ -81,7 +81,7 @@ function syncDialog(){
   if(guest)return `${title}${summary}
     <p>${backed?'游客进度只保存在当前浏览器。登录后可选择将本机进度合并到账号。':'浏览器未允许本地存储，请先登录再学习。'}</p>
     <p>手机、平板和电脑使用同一 ChatGPT 账号登录，即可同步掌握进度、答题结果和错题。</p>
-    <a class="primary wide" href="${loginUrl}" target="_top">${I('Cloud',18)}使用 ChatGPT 登录</a>`
+    ${github?btn('connect-device',I('Cloud',18)+'登录并连接设备','primary wide'):`<a class="primary wide" href="${loginUrl}" target="_top">${I('Cloud',18)}使用 ChatGPT 登录</a>`}`
   const record=hosted?guestRecord():null
   const offer=record?`<p>本机有游客进度，已答 ${Object.keys(record.answers).length} 道题。确认是你的记录后再合并。云端已有记录会保留。</p>
     ${btn('merge-guest',I('Upload',17)+'合并本机游客进度','secondary wide')}`:''
@@ -91,7 +91,7 @@ function syncDialog(){
   const migration=hosted?`<p>旧版记录可从原电脑导入。先用原浏览器打开更新后的离线版，点击「手机同步」导出文件，再在这里选择文件。云端已有的记录会保留。</p>
     <input type="file" id="progress-file" accept=".json,application/json" hidden>
     ${btn('import',I('Upload',17)+'导入旧版进度','secondary wide')}<div id="fileMessage" role="alert"></div>
-    <a class="textbtn wide" href="/signout-with-chatgpt?return_to=%2F" target="_top">退出登录</a>`:
+    ${github?btn('disconnect-device','断开本机同步','textbtn wide'):'<a class="textbtn wide" href="/signout-with-chatgpt?return_to=%2F" target="_top">退出登录</a>'}`:
     `<p>继续使用这份离线文件时，记录只保存在本机。先导出进度，再用电脑打开同步版，点「已同步」导入文件，以后在所有设备使用同步版。</p>
     ${btn('export',I('Download',18)+'导出本机进度','secondary wide')}
     <a class="primary wide" href="${onlineUrl}" target="_blank" rel="noopener">打开同步版</a>`
@@ -209,6 +209,9 @@ function updateView(){
   if(route==='quiz'&&quiz){refresh();head();return}
   render(!route,true)
 }
+function requestProgress(opts){
+  return github?deviceRequest(opts):fetch('/api/progress',opts)
+}
 function writeOptions(updates){
   return {method:'POST',headers:{'Content-Type':'application/json','X-Study-Client':'1'},body:JSON.stringify({owner,updates}),keepalive:true,redirect:'manual'}
 }
@@ -218,7 +221,7 @@ function flushBeforeSleep(){
   // The browser may freeze the current request's callback. Replay only unsent
   // changes and retain the local queue until a normal sync confirms them.
   const unsent=[...pending.values()].filter(row=>!inFlight.includes(row))
-  if(unsent.length)fetch('/api/progress',writeOptions(unsent)).catch(()=>{
+  if(unsent.length)requestProgress(writeOptions(unsent)).catch(()=>{
     if(pending.size)setStatus('等待重试')
   })
 }
@@ -234,7 +237,14 @@ async function syncNow(){
   try{
     const opts={cache:'no-store',signal:abort.signal,redirect:'manual'}
     if(sent.length)Object.assign(opts,writeOptions(sent))
-    const response=await fetch('/api/progress',opts)
+    const response=await requestProgress(opts)
+    if(github&&response.status===401){
+      if(localStorage.getItem(deviceStore)===linkedDevice)localStorage.removeItem(deviceStore)
+      if(!first){location.reload();return}
+      enterGuest()
+      notify('设备授权已过期，请重新登录同步')
+      return
+    }
     if(first&&response.status===401){enterGuest();return}
     if(response.type==='opaqueredirect'||[401,403].includes(response.status))throw Error('auth')
     if(!response.ok)throw Error('network')
@@ -256,11 +266,11 @@ async function syncNow(){
     inFlight=null
   }
   if(!ok&&first){
-    main.innerHTML=`<section class="paper empty"><h2>${cloudStatus}</h2><p>${statusText()}</p><div class="actions"><a href="/" class="primary">重新连接</a></div></section>`
+    main.innerHTML=`<section class="paper empty"><h2>${cloudStatus}</h2><p>${statusText()}</p><div class="actions"><a href="${github?'./':'/'}" class="primary">重新连接</a></div></section>`
     return
   }
   updateView()
-  if(ok&&first&&new URLSearchParams(location.search).has('merge')){
+  if(ok&&first&&(github?justLinked:new URLSearchParams(location.search).has('merge'))){
     history.replaceState(null,'',location.pathname+location.hash)
     if(guestRecord())popup('sync')
   }
@@ -286,4 +296,5 @@ function startSync(){
   setInterval(()=>{if(!document.hidden)syncNow()},5000)
   syncNow()
 }
-startSync()
+if(github)openPages()
+else startSync()

@@ -282,7 +282,7 @@ function popup(kind){
 }
 let sampleURL
 function sample(page){
-  if(hosted){window.open('/sample.pdf#page='+(page-87),'_blank','noopener');return}
+  if(hosted){window.open((github?'./sample.pdf#page=':'/sample.pdf#page=')+(page-87),'_blank','noopener');return}
   if(!sampleURL){
     const binary=atob($('#sample').textContent)
     const arr=new Uint8Array(binary.length)
@@ -355,6 +355,8 @@ document.addEventListener('click',e=>{
     case 'search':case 'source':case 'scope':case 'sync':popup(act);break
     case 'export':exportProgress();break
     case 'import':$('#progress-file').click();break
+    case 'connect-device':connectDevice();break
+    case 'disconnect-device':disconnectDevice();break
     case 'merge-guest':mergeGuest();break
     case 'sync-now':setStatus('同步中');syncNow();break
     case 'close':modal.close();break
